@@ -346,13 +346,19 @@ async function abrirVisita(ct, remotoEst) {
   const id = visitaId(S.planta, ct, S.tipo, per, S.anio);
   let v = await DB.get('visitas', id);
   if (!v) {
+    let rehacer = false;
     if (remotoEst && !remotoEst.local) {
-      const msg = remotoEst.estado === 'TERMINADO'
-        ? `${ctLabel(ct)} ya está TERMINADO por ${remotoEst.tec}. Las fotos están en el celular de esa persona. ¿Abrir una visita nueva en este celular de todos modos?`
+      const reg = (S.remoto.registros || []).find(r => r.id === id);
+      if (remotoEst.estado === 'TERMINADO' && reg) return vistaDetalle(id, reg, true);   // ya terminado: se muestra, no se reinicia
+      const mio = remotoEst.tec === S.user.nombre;
+      const msg = mio
+        ? `${ctLabel(ct)} lo empezaste en otro celular o en otra ventana del navegador (por ejemplo, de incógnito). Las fotos que tomaste se quedaron allí. ¿Empezar de nuevo en este celular?`
         : `${ctLabel(ct)} está EN PROCESO por ${remotoEst.tec} en otro celular (las fotos están allá). ¿Empezar aquí de todos modos?`;
-      if (!(await confirmar(msg))) return;
+      if (!(await confirmar(msg, 'Empezar aquí'))) return;
+      rehacer = true;
     }
     v = nuevaVisita(ct, await datosCT(S.planta, ct));
+    if (rehacer) v.rehacer = true;
     await DB.put('visitas', v);
     sincVisita(v);
   }
@@ -402,7 +408,7 @@ async function vistaHistorial() {
   ['#hPl', '#hTp', '#hAn'].forEach(x => $(x).onchange = f); $('#hCt').onchange = f;
   app().querySelectorAll('.hist').forEach(b => b.onclick = () => vistaDetalle(b.dataset.id, todo.find(r => r.id === b.dataset.id)));
 }
-async function vistaDetalle(id, reg) {
+async function vistaDetalle(id, reg, desdeInicio) {
   const v = await DB.get('visitas', id);
   const pl = CONFIG.PLANTAS[reg.planta]?.nombre || reg.planta;
   // línea de tiempo: inicio, check list, fotos, fin
@@ -424,7 +430,7 @@ async function vistaDetalle(id, reg) {
     if (k.startsWith('corr')) return `Corrección foto ${k.slice(4)}: ${t}`;
     const [f, cell] = k.split('|'); const c = FORMATOS[f]?.comentarios.find(x => x.cell === cell); return `${FORMATOS[f]?.corto || f} · ${c ? c.t : cell}: ${t}`;
   }) : [];
-  app().innerHTML = header(`${pl} · ${ctLabel(reg.ct)}`, 'vistaHistorial()') + `
+  app().innerHTML = header(`${pl} · ${ctLabel(reg.ct)}`, desdeInicio ? 'vistaInicio()' : 'vistaHistorial()') + `
   <main>
     <div class="vhead">
       <div><b>${esc(TIPOS[reg.tipo]?.nombre || reg.tipo)}</b> · ${esc(reg.periodo)}-${esc(reg.anio)} · <span class="${reg.estado === 'TERMINADO' ? 'ok' : 'bad'}">${reg.estado === 'TERMINADO' ? 'TERMINADO' : 'EN PROCESO'}</span></div>
@@ -435,7 +441,8 @@ async function vistaDetalle(id, reg) {
     </div>
     ${v ? `<div class="fb">
       <button class="btn pri" id="dAbrir">${v.estado === 'TERMINADO' ? 'Ver / volver a generar ZIP' : 'Continuar mantenimiento'}</button></div>` :
-      `<div class="card"><p class="hint">Este mantenimiento se hizo en otro celular (${esc(reg.tecnico || '')}). Aquí ves el resumen y las horas; las fotos y el ZIP están en ese celular.</p></div>`}
+      `<div class="card"><p class="hint">Este mantenimiento ya se terminó${reg.tecnico ? ` (${esc(reg.tecnico)})` : ''}. Los documentos y las fotos están en Google Drive${reg.drive ? '' : ' y en el celular donde se hizo'}.</p>
+        <div class="fb"><button class="btn sm" id="dRehacer">Rehacer este mantenimiento</button></div></div>`}
     ${noOk.length ? `<div class="card warn"><h4>Puntos NO OK</h4><ul>${noOk.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${coms.length ? `<div class="card"><h4>Comentarios</h4><ul>${coms.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <h3 class="sec">¿Qué se hizo y cuándo?</h3>
@@ -443,6 +450,14 @@ async function vistaDetalle(id, reg) {
       return `${enc}<div class="tle ${e.k}"><span>${esc(String(e.t).split(' ')[1] || '')}</span><div><b>${esc(e.x)}</b>${e.s ? `<small>${esc(e.s)}</small>` : ''}</div></div>`; }).join('') : '<p class="hint">Sin detalle de horas.</p>'}</div>
   </main>`;
   pintaSync();
+  if (!v && $('#dRehacer')) $('#dRehacer').onclick = async () => {
+    if (!(await confirmar(`¿Rehacer el mantenimiento de ${ctLabel(reg.ct)} (${reg.periodo}-${reg.anio}) desde cero en este celular? Se tendrán que tomar todas las fotos otra vez y el reporte nuevo reemplazará al anterior.`, 'Rehacer'))) return;
+    S.planta = reg.planta; S.tipo = reg.tipo; S.anio = Number(reg.anio); S.q = /2|S1/.test(reg.periodo) ? 2 : 4;
+    const n = nuevaVisita(Number(reg.ct), await datosCT(reg.planta, Number(reg.ct)));
+    n.id = id; n.periodo = reg.periodo; n.rehacer = true;
+    await DB.put('visitas', n); sincVisita(n);
+    S.visita = n; S.fmtActivo = TIPOS[n.tipo].formatos[0]; vistaVisita();
+  };
   if (v) $('#dAbrir').onclick = () => { S.visita = v; S.fmtActivo = TIPOS[v.tipo].formatos[0]; v.estado === 'TERMINADO' ? vistaCierre() : vistaVisita(); };
 }
 
@@ -464,6 +479,7 @@ function sincVisita(v, inmediato) {
       tecnico: v.tecnico, inicio: v.inicio, fin: v.fin, fotos: p.fotos, requeridas: p.req, noOk: p.noOk,
       comentarios: Object.values(v.coment).filter(Boolean).join(' | ').slice(0, 1000),
       drive: v.drive && v.drive.url || '',
+      rehacer: !!v.rehacer,
       detalle: Object.entries(v.fotos).sort((a, b) => fechaNum(a[1]) - fechaNum(b[1])).map(([n, h]) => `IMG${pad2(n)} ${h}`).join('; ')
     });
   };
@@ -858,6 +874,33 @@ function anclaFoto(G, rect, w, h, rid, id, nombre) {
   const [c1, co1] = absACelda(px + pw, G.colE), [r1, ro1] = absACelda(py + phh, G.rowE);
   return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${c0}</xdr:col><xdr:colOff>${co0}</xdr:colOff><xdr:row>${r0}</xdr:row><xdr:rowOff>${ro0}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c1}</xdr:col><xdr:colOff>${co1}</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>${ro1}</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="${xmlEsc(nombre)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="${px}" y="${py}"/><a:ext cx="${pw}" cy="${phh}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`;
 }
+// Recorta el espacio en blanco de la firma y la centra con la proporción del recuadro de firma de la plantilla
+async function firmaAjustada(dataURL, drw, G) {
+  const m = drw.match(/<xdr:twoCellAnchor[^>]*>(?:(?!<\/xdr:twoCellAnchor>)[\s\S])*?name="Picture \d+"[\s\S]*?<\/xdr:twoCellAnchor>/);
+  let ar = 2.5;
+  if (m) {
+    const fr = m[0].match(/<xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>(-?\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row><xdr:rowOff>(-?\d+)/);
+    const to = m[0].match(/<xdr:to><xdr:col>(\d+)<\/xdr:col><xdr:colOff>(-?\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row><xdr:rowOff>(-?\d+)/);
+    if (fr && to) {
+      const w = (G.colE[+to[1]] + +to[2]) - (G.colE[+fr[1]] + +fr[2]);
+      const h = (G.rowE[+to[3]] + +to[4]) - (G.rowE[+fr[3]] + +fr[4]);
+      if (w > 0 && h > 0) ar = w / h;
+    }
+  }
+  const im = await cargaImg(dataURL);
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return dataURL;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  let W = bw * 1.1, Hh = bh * 1.15;
+  if (W / Hh > ar) Hh = W / ar; else W = Hh * ar;
+  const o = document.createElement('canvas'); o.width = Math.round(W); o.height = Math.round(Hh);
+  o.getContext('2d').drawImage(c, x0, y0, bw, bh, Math.round((W - bw) / 2), Math.round((Hh - bh) / 2), bw, bh);
+  return o.toDataURL('image/png');
+}
 async function excelPE(f, v) {
   const F = FORMATOS[f]; const G = GEOM[f];
   let buf;
@@ -886,7 +929,8 @@ async function excelPE(f, v) {
   for (const [n, cell] of Object.entries(F.correcciones)) {
     const t = (v.coment['corr' + n] || '').trim(); if (t) sh = setCell(sh, cell, t.toUpperCase().replace(/\./g, ''));
   }
-  // Fecha / tiempo (técnico y firma de la plantilla no se tocan)
+  // Técnico (nombre en el recuadro TECHNICIAN/TÉCNICO), fecha y tiempo
+  sh = setCell(sh, F.firma.tecnico, v.tecnico);
   sh = setCell(sh, F.firma.fecha, v.fecha);
   if (v.tiempo[f]) sh = setCell(sh, F.firma.tiempo, Number(v.tiempo[f]) || v.tiempo[f]);
 
@@ -902,6 +946,15 @@ async function excelPE(f, v) {
     zip.file(path, await r.blob.arrayBuffer(), { createFolders: false });
     nuevasRels += `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/foto${n}.jpeg"/>`;
     anclas += anclaFoto(G, fr.r, r.w, r.h, rid, id++, 'Foto ' + n);
+  }
+  // Firma: la imagen de firma de la plantilla se reemplaza por la firma registrada del técnico
+  let firma = v.firma || getFirma();
+  if (firma) {
+    try { firma = await firmaAjustada(firma, drw, G); } catch (e) { console.warn(e); }
+    drw = drw.replace(/<xdr:twoCellAnchor[^>]*>(?:(?!<\/xdr:twoCellAnchor>)[\s\S])*?name="Picture \d+"[\s\S]*?<\/xdr:twoCellAnchor>/,
+      m => m.replace(/r:embed="[^"]+"/, 'r:embed="rIdFirma"'));
+    zip.file('xl/media/firma_tecnico.png', firma.split(',')[1], { base64: true, createFolders: false });
+    nuevasRels += `<Relationship Id="rIdFirma" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/firma_tecnico.png"/>`;
   }
   drw = drw.replace('</xdr:wsDr>', anclas + '</xdr:wsDr>');
   rels = rels.replace('</Relationships>', nuevasRels + '</Relationships>');

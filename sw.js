@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin internet en campo
-const VERSION = 'mttoA-v3';
+const VERSION = 'mttoA-v4';
 const ARCHIVOS = [
   './', './index.html', './app.js', './data.js', './geom.js', './plantillas.js', './manifest.json',
   './lib/jszip.min.js', './lib/jspdf.umd.min.js',
@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // Google Sheets va directo
   // Red primero (para recibir actualizaciones), caché si no hay internet
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: 'no-cache' }).then(r => {   // siempre revisa si hay versión nueva
       const copia = r.clone(); caches.open(VERSION).then(c => c.put(e.request, copia)); return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
