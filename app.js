@@ -305,7 +305,7 @@ async function vistaInicio() {
     if (r.planta === S.planta && r.tipo === S.tipo && r.periodo === per && Number(r.anio) === S.anio) est[Number(r.ct)] = { estado: r.estado, tec: r.tecnico, fotos: r.fotos, req: r.requeridas };
   }
   for (const v of visitas) {
-    if (v.planta === S.planta && v.tipo === S.tipo && v.periodo === per && v.anio === S.anio) {
+    if (v.planta === S.planta && v.tipo === S.tipo && v.periodo === per && v.anio === S.anio && tieneAvance(v)) {
       const p = progreso(v);
       est[v.ct] = { estado: v.estado, tec: v.tecnico, fotos: p.fotos, req: p.req, local: true };
     }
@@ -354,10 +354,10 @@ function nuevaVisita(ct, ctInfo) {
   const v = {
     id: visitaId(S.planta, ct, S.tipo, per, S.anio), planta: S.planta, ct, tipo: S.tipo, periodo: per,
     periodoQ: periodoQ(), periodoS: periodoS(), anio: S.anio,
-    tecnico: S.user.nombre, inicio: ahoraStr(), fin: '', estado: 'EN PROCESO',
+    tecnico: S.user.nombre, inicio: '', iniciado: false, fin: '', estado: 'EN PROCESO',
     ctInfo, status: {}, coment: {}, tiempo: {}, fotos: {}, firma: null, fecha: hoyStr()
   };
-  for (const f of TIPOS[S.tipo].formatos) v.status[f] = FORMATOS[f].checklist.map(() => 'OK');
+  for (const f of TIPOS[S.tipo].formatos) v.status[f] = FORMATOS[f].checklist.map(() => null);   // sin respuesta: el técnico elige OK o NO OK
   return v;
 }
 async function abrirVisita(ct, remotoEst) {
@@ -393,6 +393,7 @@ async function historialDatos() {
   const mapa = {};
   for (const r of S.remoto.registros || []) if (r.id) mapa[r.id] = Object.assign({ remoto: true }, r);
   for (const v of await DB.all('visitas')) {
+    if (!tieneAvance(v)) continue;
     const p = progreso(v);
     mapa[v.id] = { id: v.id, planta: v.planta, ct: v.ct, tipo: v.tipo, periodo: v.periodo, anio: v.anio, estado: v.estado, tecnico: v.tecnico,
       inicio: v.inicio, fin: v.fin, fotos: p.fotos, requeridas: p.req, noOk: p.noOk, local: true };
@@ -482,6 +483,11 @@ async function vistaDetalle(id, reg, desdeInicio) {
 }
 
 function fotosDeVisita(v) { const fs = TIPOS[v.tipo].formatos; return FOTOS.filter(p => fs.includes(p.f)); }
+// ¿El técnico ya hizo algo? (foto, OK/NO OK, comentario o tiempo). Si no, el CT sigue como pendiente.
+function tieneAvance(v) {
+  return Object.keys(v.fotos || {}).length > 0 || Object.values(v.status || {}).flat().some(Boolean)
+    || Object.values(v.coment || {}).some(t => (t || '').trim()) || Object.values(v.tiempo || {}).some(Boolean) || v.estado === 'TERMINADO';
+}
 function progreso(v) {
   const ps = fotosDeVisita(v);
   const req = ps.filter(p => !p.opt);
@@ -489,9 +495,14 @@ function progreso(v) {
   const noOk = Object.values(v.status).flat().filter(s => s === 'NO OK').length;
   return { fotos: tom, req: req.length, extra: ps.filter(p => p.opt && v.fotos[p.n]).length, noOk };
 }
-async function guardaVisita() { await DB.put('visitas', S.visita); }
+async function guardaVisita() {
+  const v = S.visita;
+  if (v.iniciado === false && tieneAvance(v)) { v.iniciado = true; v.inicio = ahoraStr(); }
+  await DB.put('visitas', v);
+}
 let _syncT;
 function sincVisita(v, inmediato) {
+  if (!tieneAvance(v)) return;   // no se marca EN PROCESO hasta que haya avance real
   const enviar = () => {
     const p = progreso(v);
     Sync.enviar('visita', {
@@ -511,7 +522,7 @@ async function vistaVisita() {
   const v = S.visita; const fs = TIPOS[v.tipo].formatos; const f = S.fmtActivo; const F = FORMATOS[f];
   const p = progreso(v); const pl = CONFIG.PLANTAS[v.planta];
   const fotosF = FOTOS.filter(x => x.f === f);
-  const faltF = fmt => FOTOS.filter(x => x.f === fmt && !x.opt && !v.fotos[x.n]).length;
+  const faltF = fmt => FOTOS.filter(x => x.f === fmt && !x.opt && !v.fotos[x.n]).length + v.status[fmt].filter(x => !x).length;
   app().innerHTML = header(`${pl.nombre} · ${ctLabel(v.ct)}`, 'vistaInicio()') + `
   <main>
     <div class="vhead">
@@ -661,6 +672,8 @@ function validar(v) {
   for (const f of TIPOS[v.tipo].formatos) {
     const falt = FOTOS.filter(p => p.f === f && !p.opt && !v.fotos[p.n]);
     if (falt.length) err.push(`${FORMATOS[f].corto}: faltan fotos ${falt.map(p => p.n).join(', ')}`);
+    const sinResp = v.status[f].map((s, i) => s ? -1 : i + 1).filter(i => i > 0);
+    if (sinResp.length) err.push(`${FORMATOS[f].corto}: falta marcar OK / NO OK en el punto ${sinResp.join(', ')}`);
     const nok = v.status[f].map((s, i) => s === 'NO OK' ? i : -1).filter(i => i >= 0);
     if (nok.length && !FORMATOS[f].comentarios.some(c => (v.coment[f + '|' + c.cell] || '').trim()))
       err.push(`${FORMATOS[f].corto}: hay NO OK sin comentario`);
@@ -938,8 +951,8 @@ async function excelPE(f, v) {
   sh = setCell(sh, 'R5', F.periodo === 'S' ? v.periodoS : v.periodoQ);
   sh = setCell(sh, 'R6', Number(v.anio));
   // Check list
-  F.checklist.forEach((it, i) => { sh = setCell(sh, it.cell, v.status[f][i] || 'OK'); });
-  for (const ex of F.extraStatus) sh = setCell(sh, ex.cell, v.status[f][ex.item] || 'OK');
+  F.checklist.forEach((it, i) => { if (v.status[f][i]) sh = setCell(sh, it.cell, v.status[f][i]); });
+  for (const ex of F.extraStatus) if (v.status[f][ex.item]) sh = setCell(sh, ex.cell, v.status[f][ex.item]);
   // Comentarios
   for (const c of F.comentarios) {
     const t = (v.coment[f + '|' + c.cell] || '').trim();
@@ -1029,7 +1042,7 @@ async function pdfReporte(v) {
       const lines = doc.splitTextToSize(it.t, W - 2 * M - 28); salto(lines.length * 4.2 + 2);
       doc.setFont('helvetica', 'normal'); doc.setTextColor(0); doc.text(lines, M + 2, y);
       const st = v.status[f][i]; doc.setFont('helvetica', 'bold');
-      doc.setTextColor(...(st === 'OK' ? [20, 130, 60] : [200, 30, 30])); doc.text(st, W - M - 2, y, { align: 'right' });
+      doc.setTextColor(...(st === 'OK' ? [20, 130, 60] : [200, 30, 30])); doc.text(st || '-', W - M - 2, y, { align: 'right' });
       doc.setTextColor(0); y += lines.length * 4.2 + 2;
     });
     const cs = F.comentarios.map(c => [c.t, (v.coment[f + '|' + c.cell] || '').trim()]).filter(c => c[1]);
