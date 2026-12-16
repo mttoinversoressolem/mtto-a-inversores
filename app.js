@@ -10,6 +10,8 @@ const pad2 = n => String(n).padStart(2, '0');
 const hoyStr = (d = new Date()) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
 const ahoraStr = (d = new Date()) => `${hoyStr(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const ctLabel = n => 'CT' + pad2(n);
+const nomFoto = n => (Number(n) < 10 ? '0' : '') + String(n).replace('.', '-');   // 5 -> 05, 62.1 -> 62-1
+const phId = n => 'ph' + String(n).replace('.', '_');
 const limpiaNombre = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/ /g, '_');
 
 function toast(msg, ms = 2600) {
@@ -440,7 +442,7 @@ async function vistaDetalle(id, reg, desdeInicio) {
     for (const [f, hs] of Object.entries(v.statusHora || {})) (hs || []).forEach((h, i) => { if (h) ev.push({ t: h, x: `${FORMATOS[f].corto} · punto ${i + 1}: ${v.status[f][i]}`, s: FORMATOS[f].checklist[i].t, k: v.status[f][i] === 'NO OK' ? 'no' : 'chk' }); });
     if (v.fin) ev.push({ t: v.fin, x: 'Reporte generado (terminado)', k: 'fin' });
   } else if (reg.detalle) {
-    ev = String(reg.detalle).split(';').map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^IMG(\d+)\s+(.*)$/); const ph = m && FOTOS.find(p => p.n === Number(m[1])); return { t: m ? m[2] : '', x: m ? `Foto ${Number(m[1])} · ${ph ? ph.d : ''}` : x, k: 'foto' }; });
+    ev = String(reg.detalle).split(';').map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^IMG(\d+(?:\.\d+)?)\s+(.*)$/); const ph = m && FOTOS.find(p => p.n === Number(m[1])); return { t: m ? m[2] : '', x: m ? `Foto ${Number(m[1])} · ${ph ? ph.d : ''}` : x, k: 'foto' }; });
     if (reg.inicio) ev.push({ t: reg.inicio, x: 'Inicio del mantenimiento', k: 'ini' });
     if (reg.fin) ev.push({ t: reg.fin, x: 'Reporte generado (terminado)', k: 'fin' });
   }
@@ -518,11 +520,24 @@ function sincVisita(v, inmediato) {
   if (inmediato) enviar(); else _syncT = setTimeout(enviar, 4000);
 }
 
+async function migrarFotos(v) {
+  let cambio = false;
+  for (const [viejo, nuevo] of [[45, 45.1], [62, 62.1]]) {
+    if (v.fotos[viejo] && !v.fotos[nuevo]) {
+      const b = await DB.get('fotos', fotoKey(v.id, viejo));
+      if (b) await DB.put('fotos', b, fotoKey(v.id, nuevo));
+      await DB.del('fotos', fotoKey(v.id, viejo));
+      v.fotos[nuevo] = v.fotos[viejo]; delete v.fotos[viejo]; cambio = true;
+    }
+  }
+  if (cambio) await DB.put('visitas', v);
+}
 async function vistaVisita() {
-  const v = S.visita; const fs = TIPOS[v.tipo].formatos; const f = S.fmtActivo; const F = FORMATOS[f];
+  const v = S.visita;
+  await migrarFotos(v); const fs = TIPOS[v.tipo].formatos; const f = S.fmtActivo; const F = FORMATOS[f];
   const p = progreso(v); const pl = CONFIG.PLANTAS[v.planta];
   const fotosF = FOTOS.filter(x => x.f === f);
-  const faltF = fmt => FOTOS.filter(x => x.f === fmt && !x.opt && !v.fotos[x.n]).length + v.status[fmt].filter(x => !x).length;
+  const faltF = fmt => FOTOS.filter(x => x.f === fmt && !x.opt && !v.fotos[x.n]).length + v.status[fmt].filter(x => !x).length + (Number(v.tiempo[fmt]) > 0 ? 0 : 1);
   app().innerHTML = header(`${pl.nombre} · ${ctLabel(v.ct)}`, 'vistaInicio()') + `
   <main>
     <div class="vhead">
@@ -543,7 +558,7 @@ async function vistaVisita() {
     </div>
     <h4 class="sec">Fotos</h4>
     <div class="fotos">
-      ${fotosF.map(ph => `<div class="foto ${v.fotos[ph.n] ? 'has' : ''} ${ph.opt ? 'opt' : ''}" id="ph${ph.n}">
+      ${fotosF.map(ph => `<div class="foto ${v.fotos[ph.n] ? 'has' : ''} ${ph.opt ? 'opt' : ''}" id="${phId(ph.n)}">
         <div class="thumb" data-n="${ph.n}">${v.fotos[ph.n] ? '<img alt="">' : `<span>${ph.n}</span>`}</div>
         <div class="fi"><b>${ph.n}. ${esc(ph.d)}</b><small>${esc(ph.h)}</small>${ph.opt ? '<em>Si aplica</em>' : ''}
           ${F.correcciones[ph.n] ? `<input class="corr" data-n="${ph.n}" placeholder="Comentario de la corrección" value="${esc(v.coment['corr' + ph.n] || '')}">` : ''}
@@ -554,7 +569,7 @@ async function vistaVisita() {
     <div class="card">
       <h4>Notas finales del formato</h4>
       ${F.comentarios.filter(c => !c.after).map(c => `<label>${esc(c.t)}<textarea data-c="${f}|${c.cell}" rows="2" placeholder="${esc(F.vacio || 'Sin comentarios')}">${esc(v.coment[f + '|' + c.cell] || '')}</textarea></label>`).join('')}
-      <label>Tiempo del formato (min)<input type="number" inputmode="numeric" id="tiempo" value="${esc(v.tiempo[f] || '')}" placeholder="Ej. 90"></label>
+      <label>Tiempo del formato (min) <b class="bad">*obligatorio</b><input type="number" min="1" inputmode="numeric" id="tiempo" value="${esc(v.tiempo[f] || '')}" placeholder="Ej. 90"></label>
     </div>
     <button class="btn pri big" id="btnCerrar">Terminar y generar documentos</button>
     <button class="btn ghost" id="btnBorrar">Borrar esta visita del celular</button>
@@ -563,7 +578,7 @@ async function vistaVisita() {
 `;
   pintaSync();
   // miniaturas
-  for (const ph of fotosF) if (v.fotos[ph.n]) DB.get('fotos', fotoKey(v.id, ph.n)).then(b => { const im = $(`#ph${ph.n} img`); if (b && im) { im.src = URL.createObjectURL(b); im.onload = () => URL.revokeObjectURL(im.src); } });
+  for (const ph of fotosF) if (v.fotos[ph.n]) DB.get('fotos', fotoKey(v.id, ph.n)).then(b => { const im = $(`#${phId(ph.n)} img`); if (b && im) { im.src = URL.createObjectURL(b); im.onload = () => URL.revokeObjectURL(im.src); } });
 
   app().querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.fmtActivo = b.dataset.f; vistaVisita(); window.scrollTo(0, 0); });
   app().querySelectorAll('.okno').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = async () => {
@@ -672,6 +687,7 @@ function validar(v) {
   for (const f of TIPOS[v.tipo].formatos) {
     const falt = FOTOS.filter(p => p.f === f && !p.opt && !v.fotos[p.n]);
     if (falt.length) err.push(`${FORMATOS[f].corto}: faltan fotos ${falt.map(p => p.n).join(', ')}`);
+    if (!(Number(v.tiempo[f]) > 0)) err.push(`${FORMATOS[f].corto}: falta capturar el tiempo (minutos)`);
     const sinResp = v.status[f].map((s, i) => s ? -1 : i + 1).filter(i => i > 0);
     if (sinResp.length) err.push(`${FORMATOS[f].corto}: falta marcar OK / NO OK en el punto ${sinResp.join(', ')}`);
     const nok = v.status[f].map((s, i) => s === 'NO OK' ? i : -1).filter(i => i >= 0);
@@ -799,7 +815,7 @@ async function generarTodo(v) {
     const zf = new JSZip(); const ff = carpeta.folder('FOTOS');
     for (const ph of fotosDeVisita(v)) {
       const b = await DB.get('fotos', fotoKey(v.id, ph.n)); if (!b) continue;
-      const nm = `IMG${pad2(ph.n)}_${limpiaNombre(ph.d)}.jpg`;
+      const nm = `IMG${nomFoto(ph.n)}_${limpiaNombre(ph.d)}.jpg`;
       ff.file(nm, b); zf.file(nm, b);
     }
     const paraDrive = [];
@@ -807,7 +823,7 @@ async function generarTodo(v) {
     for (const x of _salida) paraDrive.push({ ruta: base, nombre: x.nom, mime: x.nom.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.ms-excel.sheet.macroEnabled.12', blob: x.blob });
     for (const ph of fotosDeVisita(v)) {
       const b = await DB.get('fotos', fotoKey(v.id, ph.n)); if (!b) continue;
-      paraDrive.push({ ruta: base.concat('FOTOS'), nombre: `IMG${pad2(ph.n)}_${limpiaNombre(ph.d)}.jpg`, mime: 'image/jpeg', blob: b });
+      paraDrive.push({ ruta: base.concat('FOTOS'), nombre: `IMG${nomFoto(ph.n)}_${limpiaNombre(ph.d)}.jpg`, mime: 'image/jpeg', blob: b });
     }
     const zfb = await zf.generateAsync({ type: 'blob' });
     const znom = `Fotos_${nomBase(v)}.zip`; _salida.push({ nom: znom, blob: zfb });
@@ -971,13 +987,24 @@ async function excelPE(f, v) {
   let rels = await zip.file('xl/drawings/_rels/drawing1.xml.rels').async('string');
   let anclas = ''; let nuevasRels = ''; let id = 5000;
   for (const [nStr, fr] of Object.entries(G.frames)) {
-    const n = Number(nStr); const blob = v.fotos[n] ? await DB.get('fotos', fotoKey(v.id, n)) : null;
-    if (!blob) continue;
-    const r = await reescalar(blob, 1280, 0.8);
-    const rid = 'rIdFoto' + n; const path = `xl/media/foto${n}.jpeg`;
-    zip.file(path, await r.blob.arrayBuffer(), { createFolders: false });
-    nuevasRels += `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/foto${n}.jpeg"/>`;
-    anclas += anclaFoto(G, fr.r, r.w, r.h, rid, id++, 'Foto ' + n);
+    const base = Number(nStr);
+    // fotos que van en este recuadro: la foto normal, o sus partes (45.1, 45.2, 45.3 / 62.1, 62.2)
+    const partes = FOTOS.filter(p => p.f === f && Math.floor(p.n) === base);
+    const k = partes.length || 1;
+    for (let j = 0; j < partes.length; j++) {
+      const n = partes[j].n;
+      const blob = v.fotos[n] ? await DB.get('fotos', fotoKey(v.id, n)) : null;
+      if (!blob) continue;
+      // si son varias, el recuadro se divide en partes iguales lado a lado
+      const [x, y, w, h] = fr.r; const gap = k > 1 ? w * 0.015 : 0; const cw = (w - gap * (k - 1)) / k;
+      const rect = [Math.round(x + j * (cw + gap)), y, Math.round(cw), h];
+      const r = await reescalar(blob, 1280, 0.8);
+      const tag = String(n).replace('.', '_');
+      const rid = 'rIdFoto' + tag; const path = `xl/media/foto${tag}.jpeg`;
+      zip.file(path, await r.blob.arrayBuffer(), { createFolders: false });
+      nuevasRels += `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/foto${tag}.jpeg"/>`;
+      anclas += anclaFoto(G, rect, r.w, r.h, rid, id++, 'Foto ' + n);
+    }
   }
   // Firma: la imagen de firma de la plantilla se reemplaza por la firma registrada del técnico
   let firma = v.firma || getFirma();

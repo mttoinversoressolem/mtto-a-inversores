@@ -6,7 +6,7 @@ const CONFIG = {
   EMPRESA: 'O&M Solem I y II',
   // Pega aquí la URL de la implementación de Google Apps Script (termina en /exec).
   // Si se deja vacío, la app funciona solo en el celular (modo local).
-  SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyTcyRug0sGyoSxIbqS00oSRdtRmph7q7bxosO214JJBmwMo0WyV1sREJFbtH5DGJF1iw/exec',
+  SCRIPT_URL: '',
   PLANTAS: {
     S1: { nombre: 'SOLEM 1', cts: 50 },
     S2: { nombre: 'SOLEM 2', cts: 47 }
@@ -119,6 +119,7 @@ const FORMATOS = {
 
 // ---------------- Check list de fotos (81) ----------------
 // [número, formato, descripción, qué fotografiar, opcional]
+// Números con decimal (45.1, 62.1…) = varias fotos que comparten el mismo recuadro del formato PE
 const FOTOS = [
   [1, 'V6', 'INFORMACIÓN GENERAL', 'Vista general del CT', 0],
   [2, 'V6', 'NÚMERO DE SERIE', 'Placa con número de serie', 0],
@@ -164,7 +165,9 @@ const FOTOS = [
   [42, 'S6', 'PARTE INFERIOR DEL TRANSFORMADOR', 'Pintura · foto de óxido', 0],
   [43, 'S6', 'PARTE INFERIOR DEL TRANSFORMADOR', 'Pintura · foto de óxido', 0],
   [44, 'S6', 'AJUSTE DISPARO DGPT2', 'Parte de atrás del DGPT2', 0],
-  [45, 'S6', 'RCDs OPERATIVOS', 'Q31 - Q21 - Q41', 0],
+  [45.1, 'S6', 'RCDs OPERATIVOS · Q31', 'RCD Q31 (botón de test)', 0],
+  [45.2, 'S6', 'RCDs OPERATIVOS · Q21', 'RCD Q21 (botón de test)', 0],
+  [45.3, 'S6', 'RCDs OPERATIVOS · Q41', 'RCD Q41 (botón de test)', 0],
   [46, 'S6', 'SPDs OPERATIVOS', 'Cuadros rojos OVR', 0],
   [47, 'S6', 'CONEXIÓN TRANSFORMADOR AUXILIAR', 'Conexión del trafo aux', 0],
   [48, 'S6', 'FILTRO AIRE', 'Filtro 1', 0],
@@ -181,8 +184,9 @@ const FOTOS = [
   [59, 'S6', 'CORRECCIÓN 3', 'Tras correctivo (si aplica)', 1],
   [60, 'S6', 'CORRECCIÓN 4', 'Tras correctivo (si aplica)', 1],
   [61, 'V3', 'HORA LOCAL INVERSOR', 'Display', 0],
-  [62, 'V3', 'REGISTRO E/S DEL INVERSOR', 'Display', 0],
-  [63, 'V3', 'TEMPERATURA DE IGBTs EN MÓDULO', 'Display (15 min a alta potencia; puede tomarse al día siguiente)', 0],
+  [62.1, 'V3', 'REGISTRO E/S DEL INVERSOR · ENTRADAS', 'Display · entradas', 0],
+  [62.2, 'V3', 'REGISTRO E/S DEL INVERSOR · SALIDAS', 'Display · salidas', 0],
+  [63, 'V3', 'TEMPERATURA DE IGBTs EN MÓDULO', 'Display (15 min a alta potencia; si aplica)', 1],
   [64, 'V3', 'ENERGÍA ACUMULADA EN MÓDULO', 'Display', 0],
   [65, 'V3', 'ALARMAS', 'Display', 0],
   [66, 'V3', 'WARNINGS', 'Display', 0],
