@@ -790,16 +790,15 @@ async function generarTodo(v) {
 }
 function pintaSalida() {
   const kb = b => b.size > 1048576 ? (b.size / 1048576).toFixed(1) + ' MB' : Math.round(b.size / 1024) + ' KB';
-  const zip = _salida[0]; const puedeCompartir = navigator.canShare && !EN_ARTIFACT;
+  const zip = _salida[0];
   $('#salida').innerHTML = `<div class="card okc"><h4>✓ Reporte listo</h4>
     <p class="hint">Todo va en una sola carpeta comprimida: los Excel de PE, el PDF y la carpeta FOTOS.</p>
     <div class="zipbox"><b>📦 ${esc(zip.nom)}</b><small>${kb(zip.blob)}</small></div>
     <div id="driveState" class="drive"></div>
-    ${puedeCompartir ? `<button class="btn pri big" data-sh="0">Enviar ZIP (WhatsApp, correo…)</button>` : ''}
-    <button class="btn ${puedeCompartir ? '' : 'pri'} big" data-dl="0">Descargar ZIP</button>
+    <button class="btn pri big" data-dl="0">Descargar ZIP</button>
     <details class="sep"><summary>Archivos por separado</summary>
     ${_salida.slice(1).map((s, j) => { const i = j + 1; return `<div class="dl"><div><b>${esc(s.nom)}</b><small>${s.todo ? 'Paquete completo (Excel + PDF + fotos) · ' : ''}${kb(s.blob)}</small></div>
-      <div class="fb"><button class="btn sm pri" data-dl="${i}">Descargar</button>${puedeCompartir ? `<button class="btn sm" data-sh="${i}">Compartir</button>` : ''}</div></div>`; }).join('')}
+      <div class="fb"><button class="btn sm pri" data-dl="${i}">Descargar</button></div></div>`; }).join('')}
     </details>
     <small class="hint" style="display:block;margin-top:8px">El Excel es el formato original de Power Electronics sin cambios: solo se llenan las celdas azules (PB, serie, periodo, año), OK/NO OK, comentarios, fecha, tiempo y las fotos en su recuadro.</small>
   </div>`;
