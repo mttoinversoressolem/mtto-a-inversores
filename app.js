@@ -88,7 +88,7 @@ const fotoKey = (vid, n) => vid + '|' + n;
 const S = {
   user: null,           // {nombre, rol}
   planta: LS.getItem('planta') || 'S1',
-  tipo: LS.getItem('tipo') || '3M',
+  tipo: '6M',   // solo semestral: genera los 4 formatos (INV 6M, SKID 6M, INV 3M, SKID 3M)
   anio: new Date().getFullYear(),
   q: new Date().getMonth() < 6 ? 2 : 4,   // solo existen Q2 y Q4
   remoto: { usuarios: [], cts: [], registros: [] },
@@ -296,7 +296,7 @@ function revisarSesion() {
 
 // ---------- Inicio: selección de planta / tipo / CT ----------
 async function vistaInicio() {
-  S.visita = null;
+  S.visita = null; S.tipo = '6M';
   const visitas = await DB.all('visitas');
   const per = periodoVisita();
   const pl = CONFIG.PLANTAS[S.planta];
@@ -315,10 +315,9 @@ async function vistaInicio() {
   app().innerHTML = header(CONFIG.APP_NOMBRE) + `
   <main>
     <div class="seg">${Object.entries(CONFIG.PLANTAS).map(([k, p]) => `<button class="${k === S.planta ? 'on' : ''}" data-pl="${k}">${p.nombre}</button>`).join('')}</div>
-    <div class="seg">${Object.entries(TIPOS).map(([k, t]) => `<button class="${k === S.tipo ? 'on' : ''}" data-tp="${k}">${t.nombre}</button>`).join('')}</div>
     <div class="row per">
       <label>Año<select id="selAnio">${[S.anio - 1, S.anio, S.anio + 1].map(a => `<option ${a === S.anio ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-      <label>Trimestre<select id="selQ">${[2, 4].map(q => `<option value="${q}" ${q === S.q ? 'selected' : ''}>Q${q}</option>`).join('')}</select></label>
+      <label>Periodo<select id="selQ">${[2, 4].map(q => `<option value="${q}" ${q === S.q ? 'selected' : ''}>Q${q} · S${q / 2}</option>`).join('')}</select></label>
       <div class="perbox">Periodo<b>${per}-${S.anio}</b></div>
     </div>
     <div class="stats">
@@ -327,7 +326,7 @@ async function vistaInicio() {
       <div><b>${tot - term - proc}</b><span>Pendientes</span></div>
     </div>
     <div class="bar"><i style="width:${(term / tot * 100).toFixed(1)}%"></i></div>
-    <h3 class="sec">${pl.nombre} · ${TIPOS[S.tipo].nombre} — toca un CT</h3>
+    <h3 class="sec">${pl.nombre} · Mantenimiento A (6M + 3M) — toca un CT</h3>
     <div class="grid">
       ${Array.from({ length: tot }, (_, i) => i + 1).map(n => {
     const e = est[n]; const cls = !e ? '' : e.estado === 'TERMINADO' ? 'done' : 'prog';
@@ -340,7 +339,6 @@ async function vistaInicio() {
   </main>`;
   pintaSync();
   app().querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { S.planta = b.dataset.pl; LS.setItem('planta', S.planta); vistaInicio(); });
-  app().querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { S.tipo = b.dataset.tp; LS.setItem('tipo', S.tipo); vistaInicio(); });
   $('#selAnio').onchange = e => { S.anio = Number(e.target.value); vistaInicio(); };
   $('#selQ').onchange = e => { S.q = Number(e.target.value); vistaInicio(); };
   app().querySelectorAll('[data-ct]').forEach(b => b.onclick = () => abrirVisita(Number(b.dataset.ct), est[Number(b.dataset.ct)]));
