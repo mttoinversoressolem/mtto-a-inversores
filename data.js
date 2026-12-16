@@ -15,6 +15,8 @@ const CONFIG = {
   DEFAULT_CT: { potencia: '3275KW', modelo: 'FS3001CH15', serie: '' },
   CLIENTE: 'ORTIZ CONSTRUCCIONES Y PROYECTOS',
   PAIS: 'MEX',
+  // Sincronizar (Google Sheets y Drive) SOLO con Wi-Fi, nunca con datos móviles
+  SOLO_WIFI: true,
   // Sello con fecha/hora/CT sobre cada foto
   SELLO_FOTO: true,
   FOTO_MAX_PX: 1600

@@ -105,8 +105,33 @@ const periodoS = () => (S.q === 2 ? 'S1' : 'S2');
 const periodoVisita = () => (S.tipo === '6M' ? periodoS() : periodoQ());
 const visitaId = (planta, ct, tipo, per, anio) => `${planta}-${ctLabel(ct)}-${tipo}-${per}-${anio}`;
 
+// ---------- Solo Wi-Fi ----------
+// Android avisa si está en Wi-Fi o datos (navigator.connection.type). iPhone no lo dice:
+// ahí la sincronización es manual, tocando el indicador de arriba y confirmando que hay Wi-Fi.
+function tipoRed() { try { const c = navigator.connection; return c && c.type ? c.type : ''; } catch (e) { return ''; } }
+function redPermitida() {
+  if (!CONFIG.SOLO_WIFI) return true;
+  const t = tipoRed();
+  if (t) return t === 'wifi' || t === 'ethernet';
+  return Number(SS.getItem('wifiHasta') || 0) > Date.now();   // permiso manual (iPhone)
+}
+async function sincManual() {
+  if (!CONFIG.SCRIPT_URL) return;
+  if (!navigator.onLine) return toast('Sin internet. Conéctate a una red Wi-Fi.');
+  const t = tipoRed();
+  if (t && !redPermitida()) return toast('Estás con datos móviles. La app solo sincroniza con Wi-Fi.', 4000);
+  if (!t && !redPermitida()) {
+    if (!(await confirmar('La app solo sincroniza con Wi-Fi. ¿Estás conectado a una red Wi-Fi ahora?', 'Sí, sincronizar'))) return;
+    SS.setItem('wifiHasta', String(Date.now() + 15 * 60000));   // 15 minutos
+  }
+  toast('Sincronizando…');
+  await Sync.bajar(); Sync.vaciar(); Drive.procesar(); pintaSync();
+  if (!S.user) vistaLogin(); else if (!S.visita && $('.grid')) vistaInicio();
+}
+try { if (navigator.connection) navigator.connection.addEventListener('change', () => { pintaSync(); if (Sync.online()) { Sync.vaciar(); Sync.bajar(); Drive.procesar(); } }); } catch (e) { }
+
 const Sync = {
-  online: () => !!CONFIG.SCRIPT_URL && navigator.onLine,
+  online: () => !!CONFIG.SCRIPT_URL && navigator.onLine && redPermitida(),
   cola() { try { return JSON.parse(LS.getItem('cola') || '[]'); } catch (e) { return []; } },
   setCola(c) { LS.setItem('cola', JSON.stringify(c)); pintaSync(); },
   async bajar() {
@@ -156,6 +181,10 @@ function pintaSync() {
   el.title = h ? 'Última sincronización con Google Sheets: ' + h : 'Aún no se ha sincronizado';
   if (!CONFIG.SCRIPT_URL) { el.textContent = 'Modo local'; el.className = 'sync off'; return; }
   if (!navigator.onLine) { el.innerHTML = `Sin internet<br>${esc(ult)}${n ? ` · ${n} pend.` : ''}`; el.className = 'sync off'; return; }
+  if (!redPermitida()) {
+    el.innerHTML = tipoRed() ? `Datos móviles: no sincroniza<br>${esc(ult)}${n ? ` · ${n} pend.` : ''}` : `Solo Wi-Fi · toca para sincronizar<br>${esc(ult)}${n ? ` · ${n} pend.` : ''}`;
+    el.className = 'sync pend'; return;
+  }
   el.innerHTML = n ? `Enviando ${n}…<br>${esc(ult)}` : `Sincronizado<br>${esc(ult)}`; el.className = n ? 'sync pend' : 'sync ok';
 }
 setInterval(() => { if (Sync.online()) { Sync.vaciar(); Sync.bajar(); } pintaSync(); }, 120000);
@@ -200,10 +229,18 @@ const app = () => $('#app');
 function header(titulo, back) {
   return `<header class="top">
     ${back ? `<button class="ic" onclick="${back}" aria-label="Regresar">‹</button>` : `<img class="logo" src="icons/logo-grupo-ortiz.png" alt="Grupo Ortiz">`}
-    <div class="ttl"><b>${esc(titulo)}</b><small>${esc(S.user ? S.user.nombre : CONFIG.EMPRESA)}</small></div>
-    <span id="syncState" class="sync"></span>
+    <div class="ttl"><b>${esc(titulo)}</b><small>${esc(S.user ? S.user.nombre : CONFIG.EMPRESA)}${S.user && rol() !== 'TECNICO' ? ` · ${esSupervisor() ? 'Supervisor (solo consulta)' : 'Admin'}` : ''}</small></div>
+    <span id="syncState" class="sync" onclick="sincManual()" role="button" title="Sincronizar"></span>
   </header>`;
 }
+
+// ---------- Roles ----------
+// ADMIN: todo · TECNICO: ve todo, solo abre/trabaja sus mantenimientos · SUPERVISOR: solo consulta
+const rol = () => String((S.user && S.user.rol) || 'TECNICO').trim().toUpperCase();
+const esAdmin = () => rol() === 'ADMIN';
+const esSupervisor = () => rol() === 'SUPERVISOR';
+const esMio = tec => !tec || String(tec).toUpperCase() === S.user.nombre;
+const puedeVer = reg => esAdmin() || esSupervisor() || esMio(reg && reg.tecnico);
 
 // ---------- Firma del técnico (se registra una vez) ----------
 const firmaKey = () => 'firma|' + (S.user ? S.user.nombre : '');
@@ -250,7 +287,7 @@ function vistaFirma(primera) {
 
 // ---------- Login ----------
 // Usuarios de prueba SOLO para la vista sin Google Sheets (con SCRIPT_URL no se usan)
-const USUARIOS_DEMO = [{ nombre: 'LEONARDO GUZMAN LOPEZ', pin: '1234', rol: 'ADMIN' }, { nombre: 'TECNICO DE PRUEBA', pin: '0000', rol: 'TECNICO' }];
+const USUARIOS_DEMO = [{ nombre: 'LEONARDO GUZMAN LOPEZ', pin: '1234', rol: 'ADMIN' }, { nombre: 'TECNICO DE PRUEBA', pin: '0000', rol: 'TECNICO' }, { nombre: 'SUPERVISOR DE PRUEBA', pin: '1111', rol: 'SUPERVISOR' }];
 async function listaUsuarios() {
   if (CONFIG.SCRIPT_URL) return S.remoto.usuarios || [];
   return Promise.all(USUARIOS_DEMO.map(async u => ({ nombre: u.nombre, rol: u.rol, pinHash: await pinHash(u.nombre, u.pin) })));
@@ -266,15 +303,17 @@ async function vistaLogin() {
   <div class="login">
     <div class="brand"><img class="logo big" src="icons/logo-grupo-ortiz.png" alt="Grupo Ortiz"><h1>${esc(CONFIG.APP_NOMBRE)}</h1><p>${esc(CONFIG.EMPRESA)} · Power Electronics HEC V1500</p></div>
     <div class="card">
-      ${demo ? `<p class="hint">Vista de prueba (sin Google Sheets). Usuarios de prueba: LEONARDO GUZMAN LOPEZ · PIN 1234, TECNICO DE PRUEBA · PIN 0000.</p>` : ''}
+      ${demo ? `<p class="hint">Vista de prueba (sin Google Sheets). Usuarios de prueba: LEONARDO GUZMAN LOPEZ (admin) · PIN 1234, TECNICO DE PRUEBA · PIN 0000, SUPERVISOR DE PRUEBA · PIN 1111.</p>` : ''}
       <label>Usuario<select id="lgNombre">${usuarios.length
       ? '<option value="">Elige tu nombre…</option>' + usuarios.map(u => `<option ${u.nombre === ult ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')
-      : '<option value="">Sin usuarios: conéctate a internet la primera vez</option>'}</select></label>
+      : '<option value="">Sin usuarios: conéctate a Wi-Fi la primera vez</option>'}</select></label>
+      ${!usuarios.length && CONFIG.SCRIPT_URL ? '<button class="btn" id="lgWifi" style="width:100%;margin-bottom:8px">Descargar usuarios (con Wi-Fi)</button>' : ''}
       <label>PIN<input id="lgPin" type="password" inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off"></label>
       <button class="btn pri" id="lgBtn">Entrar</button>
       <p class="hint">Solo pueden entrar los usuarios dados de alta por el responsable de O&M, con el PIN que se les asignó.</p>
     </div>
   </div>`;
+  if ($('#lgWifi')) $('#lgWifi').onclick = () => sincManual();
   $('#lgBtn').onclick = async () => {
     const nombre = $('#lgNombre').value; const pin = $('#lgPin').value.trim();
     if (!nombre) return toast('Elige tu nombre de la lista');
@@ -283,7 +322,7 @@ async function vistaLogin() {
     if (!u || u.pinHash !== await pinHash(nombre, pin)) { $('#lgPin').value = ''; return toast('PIN incorrecto'); }
     S.user = { nombre: u.nombre, rol: u.rol, h: u.pinHash };
     SS.setItem('user', JSON.stringify(S.user)); LS.setItem('ultimoUsuario', u.nombre);
-    if (getFirma()) vistaInicio(); else vistaFirma(true);
+    if (esSupervisor() || getFirma()) vistaInicio(); else vistaFirma(true);
   };
   $('#lgPin').addEventListener('keydown', e => { if (e.key === 'Enter') $('#lgBtn').click(); });
 }
@@ -337,14 +376,14 @@ async function vistaInicio() {
     </div>
     <div class="leg"><span class="ct"></span>Pendiente <span class="ct prog"></span>En proceso <span class="ct done"></span>Terminado</div>
     <button class="btn big" id="btnHist">📋 Historial de mantenimientos</button>
-    <div class="fb fin"><button class="btn" id="btnFirma">✍️ Mi firma</button><button class="btn" id="btnSalir">Cerrar sesión</button></div>
+    <div class="fb fin">${esSupervisor() ? '' : '<button class="btn" id="btnFirma">✍️ Mi firma</button>'}<button class="btn" id="btnSalir">Cerrar sesión</button></div>
   </main>`;
   pintaSync();
   app().querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { S.planta = b.dataset.pl; LS.setItem('planta', S.planta); vistaInicio(); });
   $('#selAnio').onchange = e => { S.anio = Number(e.target.value); vistaInicio(); };
   $('#selQ').onchange = e => { S.q = Number(e.target.value); vistaInicio(); };
   app().querySelectorAll('[data-ct]').forEach(b => b.onclick = () => abrirVisita(Number(b.dataset.ct), est[Number(b.dataset.ct)]));
-  $('#btnFirma').onclick = () => vistaFirma(false);
+  if ($('#btnFirma')) $('#btnFirma').onclick = () => vistaFirma(false);
   $('#btnHist').onclick = () => vistaHistorial();
   $('#btnSalir').onclick = () => { SS.removeItem('user'); S.user = null; vistaLogin(); };
   if (Sync.online()) Sync.bajar().then(ok => { if (ok && !S.visita && $('.grid')) { /* refresco silencioso */ } });
@@ -363,10 +402,21 @@ function nuevaVisita(ct, ctInfo) {
   return v;
 }
 async function abrirVisita(ct, remotoEst) {
-  if (!getFirma()) { toast('Primero registra tu firma'); return vistaFirma(true); }
   const per = periodoVisita();
   const id = visitaId(S.planta, ct, S.tipo, per, S.anio);
+  // Supervisor: solo consulta
+  if (esSupervisor()) {
+    const reg = (await historialDatos()).find(r => r.id === id);
+    if (reg) return vistaDetalle(id, reg, true);
+    return toast(`${ctLabel(ct)} aún no tiene mantenimiento. Tu perfil es solo de consulta.`);
+  }
+  // Técnico: solo entra a sus mantenimientos
+  if (!esAdmin() && remotoEst && !esMio(remotoEst.tec)) {
+    return toast(`${ctLabel(ct)} es de ${remotoEst.tec}. Solo puedes entrar a tus mantenimientos.`, 4000);
+  }
+  if (!getFirma()) { toast('Primero registra tu firma'); return vistaFirma(true); }
   let v = await DB.get('visitas', id);
+  if (v && !esAdmin() && tieneAvance(v) && !esMio(v.tecnico)) return toast(`${ctLabel(ct)} es de ${v.tecnico}. Solo puedes entrar a tus mantenimientos.`, 4000);
   if (!v) {
     let rehacer = false;
     if (remotoEst && !remotoEst.local) {
@@ -418,8 +468,8 @@ async function vistaHistorial() {
       <label>CT<input id="hCt" value="${esc(H.ct)}" placeholder="Ej. 05" inputmode="numeric"></label>
     </div>
     <p class="hint">${lista.length} mantenimiento(s) · ordenados del más reciente al más antiguo</p>
-    ${lista.length ? lista.map(r => `<button class="hist" data-id="${esc(r.id)}">
-      <div class="hl"><b>${esc(CONFIG.PLANTAS[r.planta]?.nombre || r.planta)} · ${ctLabel(r.ct)}</b>
+    ${lista.length ? lista.map(r => `<button class="hist ${puedeVer(r) ? '' : 'lock'}" data-id="${esc(r.id)}">
+      <div class="hl"><b>${puedeVer(r) ? '' : '🔒 '}${esc(CONFIG.PLANTAS[r.planta]?.nombre || r.planta)} · ${ctLabel(r.ct)}</b>
         <span class="est ${r.estado === 'TERMINADO' ? 'ok' : 'pr'}">${r.estado === 'TERMINADO' ? 'Terminado' : 'En proceso'}</span></div>
       <div>${esc(TIPOS[r.tipo]?.nombre || r.tipo)} · ${esc(r.periodo)}-${esc(r.anio)} · ${esc(r.tecnico || '')}</div>
       <small>Inicio: ${esc(r.inicio || '—')}${r.fin ? ` · Fin: ${esc(r.fin)}` : ''}</small>
@@ -429,7 +479,11 @@ async function vistaHistorial() {
   pintaSync();
   const f = () => { H.planta = $('#hPl').value; H.tipo = $('#hTp').value; H.anio = $('#hAn').value; H.ct = $('#hCt').value.trim(); vistaHistorial(); };
   ['#hPl', '#hTp', '#hAn'].forEach(x => $(x).onchange = f); $('#hCt').onchange = f;
-  app().querySelectorAll('.hist').forEach(b => b.onclick = () => vistaDetalle(b.dataset.id, todo.find(r => r.id === b.dataset.id)));
+  app().querySelectorAll('.hist').forEach(b => b.onclick = () => {
+    const reg = todo.find(r => r.id === b.dataset.id);
+    if (!puedeVer(reg)) return toast(`Este mantenimiento es de ${reg.tecnico}. Solo puedes entrar a los tuyos.`, 4000);
+    vistaDetalle(b.dataset.id, reg);
+  });
 }
 async function vistaDetalle(id, reg, desdeInicio) {
   const v = await DB.get('visitas', id);
@@ -462,10 +516,10 @@ async function vistaDetalle(id, reg, desdeInicio) {
       <small>Fotos ${esc(reg.fotos ?? 0)}/${esc(reg.requeridas ?? '')}${Number(reg.noOk) ? ` · <span class="bad">${esc(reg.noOk)} NO OK</span>` : ''}</small>
       ${(() => { const d = v ? v.drive : (reg.drive ? { estado: 'GUARDADO', url: reg.drive } : null); const x = d && textoDrive(d); return x ? `<div class="drive ${x.c}">${esc(x.t)}${x.url && /^https:\/\//.test(x.url) ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta</a>` : ''}</div>` : ''; })()}
     </div>
-    ${v ? `<div class="fb">
+    ${esSupervisor() ? `<div class="card"><p class="hint">Perfil de supervisor: solo consulta.</p></div>` : v ? `<div class="fb">
       <button class="btn pri" id="dAbrir">${v.estado === 'TERMINADO' ? 'Ver / volver a generar ZIP' : 'Continuar mantenimiento'}</button></div>` :
-      `<div class="card"><p class="hint">Este mantenimiento ya se terminó${reg.tecnico ? ` (${esc(reg.tecnico)})` : ''}. Los documentos y las fotos están en Google Drive${reg.drive ? '' : ' y en el celular donde se hizo'}.</p>
-        <div class="fb"><button class="btn sm" id="dRehacer">Rehacer este mantenimiento</button></div></div>`}
+      `<div class="card"><p class="hint">${reg.estado === 'TERMINADO' ? `Este mantenimiento ya se terminó${reg.tecnico ? ` (${esc(reg.tecnico)})` : ''}. Los documentos y las fotos están en Google Drive${reg.drive ? '' : ' y en el celular donde se hizo'}.` : `Este mantenimiento está en proceso en el celular de ${esc(reg.tecnico || 'otro técnico')}.`}</p>
+        ${esAdmin() && reg.estado === 'TERMINADO' ? `<div class="fb"><button class="btn sm" id="dRehacer">Rehacer este mantenimiento</button></div>` : ''}</div>`}
     ${noOk.length ? `<div class="card warn"><h4>Puntos NO OK</h4><ul>${noOk.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${coms.length ? `<div class="card"><h4>Comentarios</h4><ul>${coms.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <h3 class="sec">¿Qué se hizo y cuándo?</h3>
@@ -481,7 +535,7 @@ async function vistaDetalle(id, reg, desdeInicio) {
     await DB.put('visitas', n); sincVisita(n);
     S.visita = n; S.fmtActivo = TIPOS[n.tipo].formatos[0]; vistaVisita();
   };
-  if (v) $('#dAbrir').onclick = () => { S.visita = v; S.fmtActivo = TIPOS[v.tipo].formatos[0]; v.estado === 'TERMINADO' ? vistaCierre() : vistaVisita(); };
+  if (v && $('#dAbrir')) $('#dAbrir').onclick = () => { S.visita = v; S.fmtActivo = TIPOS[v.tipo].formatos[0]; v.estado === 'TERMINADO' ? vistaCierre() : vistaVisita(); };
 }
 
 function fotosDeVisita(v) { const fs = TIPOS[v.tipo].formatos; return FOTOS.filter(p => fs.includes(p.f)); }
@@ -572,7 +626,7 @@ async function vistaVisita() {
       <label>Tiempo del formato (min) <b class="bad">*obligatorio</b><input type="number" min="1" inputmode="numeric" id="tiempo" value="${esc(v.tiempo[f] || '')}" placeholder="Ej. 90"></label>
     </div>
     <button class="btn pri big" id="btnCerrar">Terminar y generar documentos</button>
-    <button class="btn ghost" id="btnBorrar">Borrar esta visita del celular</button>
+    ${esAdmin() || v.estado !== 'TERMINADO' ? '<button class="btn ghost" id="btnBorrar">Borrar esta visita del celular</button>' : ''}
   </main>
   <input type="file" accept="image/*" capture="environment" id="inCam" hidden>
 `;
@@ -629,7 +683,7 @@ async function vistaVisita() {
     const y = window.scrollY; await vistaVisita(); window.scrollTo(0, y);
   });
   $('#btnCerrar').onclick = vistaCierre;
-  $('#btnBorrar').onclick = async () => {
+  if ($('#btnBorrar')) $('#btnBorrar').onclick = async () => {
     if (!(await confirmar(`Se borrarán de este celular las fotos y datos de ${ctLabel(v.ct)} (${v.periodo}-${v.anio}). Si ya generaste y guardaste los documentos, no se pierden. ¿Borrar?`, 'Borrar'))) return;
     for (const ph of fotosDeVisita(v)) await DB.del('fotos', fotoKey(v.id, ph.n));
     await DB.del('visitas', v.id); toast('Visita borrada del celular'); vistaInicio();
@@ -751,7 +805,7 @@ const Drive = {
     Drive._busy = true;
     try {
       let c = Drive.cola();
-      while (c.length && navigator.onLine) {
+      while (c.length && Sync.online()) {
         const uid = c[0]; const it = await DB.get('kv', 'up|' + uid);
         if (it) {
           const b64 = await Drive.aB64(it.blob);
@@ -782,6 +836,7 @@ function textoDrive(d) {
   if (!d) return null;
   if (d.estado === 'GUARDADO') return { t: `☁️ Guardado en Drive · ${d.fecha || ''}`, c: 'ok', url: d.url };
   const pend = `${d.hechos || 0}/${d.total} archivos`;
+  if (navigator.onLine && !redPermitida()) return { t: tipoRed() ? `☁️ Drive pendiente (${pend}) · se sube al conectarte a Wi-Fi` : `☁️ Drive pendiente (${pend}) · con Wi-Fi, toca el indicador de arriba para subir`, c: 'off' };
   return navigator.onLine ? { t: `☁️ Subiendo a Drive… ${pend}`, c: 'pend', url: d.url } : { t: `☁️ Drive pendiente (${pend}) · se sube al tener internet`, c: 'off' };
 }
 function pintaDrive() {
