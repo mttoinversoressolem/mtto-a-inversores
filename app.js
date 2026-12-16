@@ -117,6 +117,7 @@ const Sync = {
       LS.setItem('remoto', JSON.stringify(S.remoto));
       LS.setItem('ultimaSync', String(Date.now())); pintaSync();
       revisarSesion();
+      await limpiarBorrados();
       return true;
     } catch (e) { console.warn('bajar', e); return false; }
   },
@@ -158,6 +159,27 @@ function pintaSync() {
 setInterval(() => { if (Sync.online()) { Sync.vaciar(); Sync.bajar(); } pintaSync(); }, 120000);
 window.addEventListener('online', () => { pintaSync(); Sync.vaciar(); });
 window.addEventListener('offline', pintaSync);
+
+// Si un mantenimiento se borró de la hoja "Registros", se borra también de este celular.
+// Para no borrar algo que aún no llega a la hoja, se exige: sin envíos pendientes de esa visita
+// y que falte en 2 descargas seguidas.
+async function limpiarBorrados() {
+  if (!CONFIG.SCRIPT_URL) return;
+  const ids = new Set((S.remoto.registros || []).map(r => r.id));
+  const pend = new Set(Sync.cola().filter(x => x.action === 'visita').map(x => x.data && x.data.id));
+  const pendDrive = Drive.cola();
+  let borrados = 0;
+  for (const v of await DB.all('visitas')) {
+    if (ids.has(v.id)) { if (v.falta) { v.falta = 0; await DB.put('visitas', v); } continue; }
+    if (pend.has(v.id) || pendDrive.some(u => u.startsWith(v.id + '|'))) continue;
+    v.falta = (v.falta || 0) + 1;
+    if (v.falta < 2) { await DB.put('visitas', v); continue; }
+    for (const ph of FOTOS) await DB.del('fotos', fotoKey(v.id, ph.n));
+    await DB.del('visitas', v.id); borrados++;
+    if (S.visita && S.visita.id === v.id) { S.visita = null; toast('Este mantenimiento se borró en Google Sheets', 5000); vistaInicio(); }
+  }
+  if (borrados && !S.visita && $('.grid')) vistaInicio();
+}
 
 // Datos del CT: local > remoto > defecto
 async function datosCT(planta, ct) {
