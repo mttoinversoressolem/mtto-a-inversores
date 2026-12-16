@@ -6,7 +6,7 @@ const CONFIG = {
   EMPRESA: 'O&M Solem I y II',
   // Pega aquí la URL de la implementación de Google Apps Script (termina en /exec).
   // Si se deja vacío, la app funciona solo en el celular (modo local).
-  SCRIPT_URL: '',
+  SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyTcyRug0sGyoSxIbqS00oSRdtRmph7q7bxosO214JJBmwMo0WyV1sREJFbtH5DGJF1iw/exec',
   PLANTAS: {
     S1: { nombre: 'SOLEM 1', cts: 50 },
     S2: { nombre: 'SOLEM 2', cts: 47 }
