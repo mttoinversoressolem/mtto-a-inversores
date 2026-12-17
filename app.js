@@ -1016,6 +1016,22 @@ async function excelPE(f, v) {
   let sh = await zip.file('xl/worksheets/sheet1.xml').async('string');
   const pl = CONFIG.PLANTAS[v.planta].nombre;
   // Encabezado
+  // Corrección del correo (celda E-mail J16): en las plantillas 6M la fórmula buscaba en otro archivo
+  // ([1]AUX de un OneDrive ajeno) y marcaba error. Se apunta a la hoja AUX del mismo archivo, igual que en las 3M.
+  if (sh.includes('[1]AUX!')) {
+    sh = sh.split('[1]AUX!').join('AUX!');
+    let wbx = await zip.file('xl/workbook.xml').async('string');
+    wbx = wbx.replace(/<externalReferences>[\s\S]*?<\/externalReferences>/, '');
+    zip.file('xl/workbook.xml', wbx, { createFolders: false });
+    let wr = await zip.file('xl/_rels/workbook.xml.rels').async('string');
+    wr = wr.replace(/<Relationship[^>]*relationships\/externalLink"[^>]*\/>/g, '');
+    zip.file('xl/_rels/workbook.xml.rels', wr, { createFolders: false });
+    let ct = await zip.file('[Content_Types].xml').async('string');
+    ct = ct.replace(/<Override[^>]*externalLink[^>]*\/>/g, '');
+    zip.file('[Content_Types].xml', ct, { createFolders: false });
+    zip.remove('xl/externalLinks/externalLink1.xml'); zip.remove('xl/externalLinks/_rels/externalLink1.xml.rels');
+    zip.remove('xl/externalLinks/_rels'); zip.remove('xl/externalLinks');
+  }
   // Solo las celdas azules que PE pide llenar (planta/PB, serie, periodo, año)
   sh = setCell(sh, 'J13', `${pl} (PB ${pad2(v.ct)})`);
   sh = setCell(sh, 'J15', v.ctInfo.serie || '');
