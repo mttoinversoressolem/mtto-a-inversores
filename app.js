@@ -216,7 +216,8 @@ async function limpiarBorrados() {
 async function datosCT(planta, ct) {
   const loc = (await DB.get('kv', 'ct|' + planta + '|' + ct)) || null;
   const rem = S.remoto.cts.find(x => x.planta === planta && Number(x.ct) === Number(ct));
-  return Object.assign({}, CONFIG.DEFAULT_CT, rem ? { serie: rem.serie || '', modelo: rem.modelo || CONFIG.DEFAULT_CT.modelo, potencia: rem.potencia || CONFIG.DEFAULT_CT.potencia } : {}, loc || {});
+  // Sin valores por defecto: no todos los inversores son del mismo modelo; el técnico los captura una vez por CT
+  return Object.assign({ serie: '', modelo: '', potencia: '' }, rem ? { serie: rem.serie || '', modelo: rem.modelo || '', potencia: rem.potencia || '' } : {}, loc || {});
 }
 async function guardaCT(planta, ct, d) {
   await DB.put('kv', d, 'ct|' + planta + '|' + ct);
@@ -599,9 +600,11 @@ async function vistaVisita() {
       <div class="bar"><i style="width:${(p.fotos / p.req * 100).toFixed(1)}%"></i></div>
       <small>Fotos obligatorias ${p.fotos}/${p.req}${p.extra ? ` · ${p.extra} opcionales` : ''}${p.noOk ? ` · <span class="bad">${p.noOk} NO OK</span>` : ''}</small>
     </div>
-    <details class="card ctinfo"><summary>N.º de serie del inversor <small>${esc(v.ctInfo.serie || 'sin n.º de serie')}</small></summary>
-      <label>Número de serie<input id="ciSerie" value="${esc(v.ctInfo.serie)}" autocapitalize="characters"></label>
-      <small class="hint">Se guarda para este CT y se usa en los siguientes mantenimientos.</small>
+    <details class="card ctinfo" ${v.ctInfo.serie && v.ctInfo.modelo && v.ctInfo.potencia ? '' : 'open'}><summary>Datos del inversor <small>${v.ctInfo.serie && v.ctInfo.modelo && v.ctInfo.potencia ? esc(`${v.ctInfo.modelo} · ${v.ctInfo.potencia} · ${v.ctInfo.serie}`) : '<span class="bad">faltan datos</span>'}</small></summary>
+      <label>Número de serie <b class="bad">*</b><input id="ciSerie" value="${esc(v.ctInfo.serie)}" autocapitalize="characters" placeholder="Como viene en la placa"></label>
+      <div class="row"><label>Modelo <b class="bad">*</b><input id="ciModelo" value="${esc(v.ctInfo.modelo)}" autocapitalize="characters" placeholder="Ej. FS3001CH15"></label>
+      <label>Potencia <b class="bad">*</b><input id="ciPot" value="${esc(v.ctInfo.potencia)}" autocapitalize="characters" placeholder="Ej. 3275KW"></label></div>
+      <small class="hint">Cópialos de la placa del inversor. Se guardan para este CT y se usan en los siguientes mantenimientos.</small>
     </details>
     <div class="tabs">${fs.map(k => { const n = faltF(k); return `<button class="${k === f ? 'on' : ''}" data-f="${k}">${FORMATOS[k].corto}${n ? `<i>${n}</i>` : '<i class="z">✓</i>'}</button>`; }).join('')}</div>
     <h3 class="sec">${esc(F.titulo)}</h3>
@@ -647,10 +650,11 @@ async function vistaVisita() {
   app().querySelectorAll('input.corr').forEach(t => t.onchange = async () => { v.coment['corr' + t.dataset.n] = t.value.trim(); await guardaVisita(); });
   $('#tiempo').onchange = async e => { v.tiempo[f] = e.target.value; await guardaVisita(); };
   const ci = async () => {
-    v.ctInfo = Object.assign({}, v.ctInfo, { serie: $('#ciSerie').value.trim().toUpperCase().replace(/\./g, '') });
+    const lim = id => $(id).value.trim().toUpperCase().replace(/\./g, '');
+    v.ctInfo = Object.assign({}, v.ctInfo, { serie: lim('#ciSerie'), modelo: lim('#ciModelo'), potencia: lim('#ciPot').replace(/\s+/g, '') });
     await guardaVisita(); await guardaCT(v.planta, v.ct, v.ctInfo);
   };
-  $('#ciSerie').onchange = ci;
+  ['#ciSerie', '#ciModelo', '#ciPot'].forEach(x => $(x).onchange = ci);
 
   let destino = null;
   const tomar = async (inp, file) => {
@@ -749,6 +753,8 @@ function validar(v) {
       err.push(`${FORMATOS[f].corto}: hay NO OK sin comentario`);
   }
   if (!v.ctInfo.serie) err.push('Falta el número de serie del inversor');
+  if (!v.ctInfo.modelo) err.push('Falta el modelo del inversor');
+  if (!v.ctInfo.potencia) err.push('Falta la potencia del inversor');
   return err;
 }
 async function vistaCierre() {
@@ -1033,6 +1039,8 @@ async function excelPE(f, v) {
     zip.remove('xl/externalLinks/_rels'); zip.remove('xl/externalLinks');
   }
   // Solo las celdas azules que PE pide llenar (planta/PB, serie, periodo, año)
+  sh = setCell(sh, 'J11', v.ctInfo.potencia || '');   // POWER / POTENCIA
+  sh = setCell(sh, 'J12', v.ctInfo.modelo || '');     // MODEL / MODELO
   sh = setCell(sh, 'J13', `${pl} (PB ${pad2(v.ct)})`);
   sh = setCell(sh, 'J15', v.ctInfo.serie || '');
   sh = setCell(sh, 'R5', F.periodo === 'S' ? v.periodoS : v.periodoQ);
@@ -1123,7 +1131,7 @@ async function pdfReporte(v) {
   cab('Resumen');
   let y = 28;
   doc.setFontSize(10);
-  const datos = [['Planta', pl], ['CT', ctLabel(v.ct)], ['N.º de serie', v.ctInfo.serie],
+  const datos = [['Planta', pl], ['CT', ctLabel(v.ct)], ['Modelo', v.ctInfo.modelo], ['Potencia', v.ctInfo.potencia], ['N.º de serie', v.ctInfo.serie],
   ['Tipo', `${TIPOS[v.tipo].nombre} (${TIPOS[v.tipo].formatos.map(f => FORMATOS[f].corto).join(' + ')})`], ['Periodo', `${v.periodo}-${v.anio}`],
   ['Técnico', v.tecnico], ['Fecha', v.fecha], ['Inicio / fin', `${v.inicio} / ${v.fin || ahoraStr()}`]];
   for (const [k, val] of datos) { doc.setFont('helvetica', 'bold'); doc.text(k, M, y); doc.setFont('helvetica', 'normal'); doc.text(String(val || '-'), M + 35, y); y += 6; }
